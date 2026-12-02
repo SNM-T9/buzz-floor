@@ -12,6 +12,7 @@ html,body{margin:0;min-height:100%;background:var(--bg);color:var(--txt);font-fa
 body{background:radial-gradient(1100px 600px at 50% -10%,#3a1f7a55,transparent),linear-gradient(#0b0b1a,#07070f);background-attachment:fixed}
 body::before{content:"";position:fixed;inset:0;pointer-events:none;background-image:linear-gradient(#ffffff09 1px,transparent 1px),linear-gradient(90deg,#ffffff09 1px,transparent 1px);background-size:46px 46px;-webkit-mask-image:linear-gradient(#000,transparent 85%);mask-image:linear-gradient(#000,transparent 85%)}
 #app{position:relative;max-width:1080px;margin:0 auto;padding:14px 14px 40px}
+.top{padding-right:50px}
 h1,h2,h3{margin:0}
 button{font:inherit;color:inherit;cursor:pointer}
 input{font:inherit;color:var(--txt);background:#0d0d20;border:2px solid var(--line);border-radius:14px;padding:14px 16px;width:100%;outline:none}
@@ -104,9 +105,24 @@ details li{margin:4px 0}
 .sbox .n{font-weight:900;text-transform:uppercase;letter-spacing:1px}.sbox .v{font-size:44px;font-weight:900}
 .tA .n,.tA .v{color:var(--A)}.tB .n,.tB .v{color:var(--B)}
 .confetti{position:fixed;top:-30px;font-size:26px;pointer-events:none;animation:fall linear forwards;z-index:5}
+#music{position:fixed;top:10px;right:10px;z-index:8;width:42px;height:42px;border-radius:50%;border:1px solid var(--line);background:#0b0b1acc;-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);font-size:20px;line-height:1;display:grid;place-items:center;cursor:pointer;box-shadow:0 4px 14px #0008}
+#music.off{opacity:.6}
+#music.pulse{animation:pulse 1.6s infinite}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(80px);background:#2a1030;border:1px solid var(--bad);color:#fff;padding:12px 18px;border-radius:14px;font-weight:700;transition:transform .25s;z-index:10;max-width:90vw;text-align:center}
 #toast.show{transform:translateX(-50%) translateY(0)}
 #conn{position:fixed;top:0;left:0;right:0;background:var(--bad);text-align:center;font-weight:800;font-size:13px;padding:5px;display:none;z-index:9}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.seg button{padding:12px 8px;border-radius:14px;border:2px solid var(--line);background:var(--panel2);font-weight:800;color:var(--mut)}
+.seg button.on{border-color:var(--gold);color:var(--txt);box-shadow:0 0 14px #ffffff14}
+.seg button:disabled{opacity:.8;cursor:default}
+.grid.one{grid-template-columns:1fr !important}
+.tscols{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+@media(max-width:520px){.tscols{grid-template-columns:1fr}}
+.tname{width:100%;padding:8px 10px;border-radius:10px;font-weight:900;text-transform:uppercase;letter-spacing:1px;font-size:15px;background:#0d0d20;border:2px dashed currentColor;color:inherit}
+.pool{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+.jbtn{margin-top:8px;width:100%;padding:10px;border-radius:12px;border:2px solid currentColor;background:transparent;font-weight:800;color:inherit}
+.jbtn:disabled{opacity:.35}
+.tsetup{display:grid;gap:12px}
 @keyframes pop{from{transform:scale(.92);opacity:0}to{transform:scale(1);opacity:1}}
 @keyframes pulse{50%{box-shadow:0 0 30px #ffd23faa}}
 @keyframes shake{25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
@@ -115,6 +131,8 @@ details li{margin:4px 0}
 </head>
 <body>
 <div id="conn">Reconnecting…</div>
+<audio id="bgm" src="/bgm.mp3" loop preload="auto"></audio>
+<button id="music" type="button" title="Music on/off" aria-label="Toggle music">🎵</button>
 <div id="app"></div>
 <div id="toast"></div>
 <script>
@@ -168,6 +186,34 @@ function confetti() {
   }
 }
 
+/* ---------- background music ---------- */
+const bgm = document.getElementById('bgm'), musicBtn = document.getElementById('music');
+bgm.volume = 0.3;
+let musicOn = true; try { musicOn = localStorage.getItem('smbMusic') !== 'off'; } catch (e) {}
+function paintMusic() { musicBtn.textContent = musicOn ? '🎵' : '🔇'; musicBtn.classList.toggle('off', !musicOn); musicBtn.classList.toggle('pulse', musicOn && bgm.paused); }
+function startMusic() {
+  if (!musicOn || !bgm.paused || document.hidden) return;
+  try { const pr = bgm.play(); if (pr && pr.then) pr.then(paintMusic, paintMusic); } catch (e) {}
+}
+// Browsers block autoplay, so the music starts on the first tap/click/keypress.
+['pointerdown', 'touchend', 'keydown', 'click'].forEach(ev => document.addEventListener(ev, startMusic, { passive: true }));
+musicBtn.addEventListener('click', e => {
+  e.stopPropagation();
+  musicOn = !musicOn;
+  try { localStorage.setItem('smbMusic', musicOn ? 'on' : 'off'); } catch (x) {}
+  if (musicOn) startMusic(); else bgm.pause();
+  paintMusic();
+});
+bgm.addEventListener('play', paintMusic); bgm.addEventListener('pause', paintMusic);
+paintMusic();
+// Stop the music when the player leaves (switches tab/app, locks the screen, closes the page) and resume when they return.
+let hiddenPause = false;
+function pauseForLeave() { if (!bgm.paused) { hiddenPause = true; try { bgm.pause(); } catch (e) {} } }
+function resumeOnReturn() { if (hiddenPause && !document.hidden) { hiddenPause = false; startMusic(); } }
+document.addEventListener('visibilitychange', () => { if (document.hidden) pauseForLeave(); else resumeOnReturn(); });
+window.addEventListener('pagehide', pauseForLeave);
+window.addEventListener('pageshow', resumeOnReturn);
+
 /* ---------- network ---------- */
 function send(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
 function toast(m) { const t = document.getElementById('toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 3200); }
@@ -181,7 +227,7 @@ function connect() {
       sess = { id: m.you, code: m.code }; sessionStorage.setItem('bf', JSON.stringify(sess));
       onTransition(old, S); render();
     } else if (m.t === 'error') {
-      toast(m.m);
+      toast(m.m); if (S) render();
       if (m.fatal) { sess = null; sessionStorage.removeItem('bf'); S = null; render(); }
     } else if (m.t === 'left') { sess = null; sessionStorage.removeItem('bf'); S = null; render(); }
   };
@@ -219,14 +265,17 @@ function homeView() {
 function lobbyView() {
   const n = S.players.length, host = S.you === S.hostId;
   const link = location.origin + '/?code=' + S.code;
+  const pickMode = S.teamMode === 'pick';
+  const how = pickMode ? "you'll pick your own teammates" : 'teams are randomized';
   const forecast = n < 2 ? 'Waiting for more players. You need at least 2.'
-    : n % 2 === 0 ? `<b>${n} players</b>: two teams of <b>${n / 2}</b> start immediately.`
-    : `<b>${n} players</b> (odd): Round 1 is a free-for-all. Lowest score is eliminated, then <b>${n - 1}</b> players split into two teams.`;
+    : n % 2 === 0 ? `<b>${n} players</b>: two teams of <b>${n / 2}</b> (${how}).`
+    : `<b>${n} players</b> (odd): Round 1 is a free-for-all. Lowest score is eliminated, then <b>${n - 1}</b> players form two teams (${how}).`;
+  const teamOpt = `<div class="sbh" style="text-align:center">How should teams be made?${host ? '' : ' (host decides)'}</div><div class="seg"><button class="${pickMode ? '' : 'on'}" data-act="tmode" data-mode="random" ${host ? '' : 'disabled'}>🎲 Random teams</button><button class="${pickMode ? 'on' : ''}" data-act="tmode" data-mode="pick" ${host ? '' : 'disabled'}>✋ Pick teams</button></div>`;
   return `<div class="center"><div class="logo" style="margin:14px 0"><div class="t" style="font-size:30px">Buzz Floor</div></div>
   <div class="card stack"><div class="roomcode"><div class="lab">Room code</div><div class="code">${esc(S.code)}</div></div>
   <button class="btn ghost" data-act="copy" data-link="${esc(link)}" style="color:var(--txt)">Copy invite link</button>
   <div class="chips">${S.players.map(p => `<span class="chip ${p.id === S.you ? 'me' : ''} ${p.connected ? '' : 'dc'}">${p.id === S.hostId ? '👑 ' : ''}${esc(p.name)}</span>`).join('')}</div>
-  <div class="note">${forecast}</div>
+  ${teamOpt}<div class="note">${forecast}</div>
   ${host ? `<button class="btn" data-act="start" ${n < 2 ? 'disabled' : ''}>Start game</button>` : `<div class="note">Waiting for the host to start…</div>`}
   <button class="btn ghost" data-act="leave">Leave room</button></div></div>`;
 }
@@ -235,16 +284,17 @@ function boardView() {
 }
 function gameView() {
   return `<div class="top"><span class="pill">Room <b>${esc(S.code)}</b></span>
-    <span class="pill">Round ${S.round}/${S.totalRounds}${S.phase === 'question' || S.phase === 'answering' || S.phase === 'reveal' ? ' · Q' + (S.qIdx + 1) + '/' + S.perRound : ''}</span>
-    <span><button class="mini" data-act="mute" title="Sound">${muted ? '🔇' : '🔊'}</button><button class="mini" data-act="leave" title="Leave">✖</button></span></div>
+    <span class="pill">${S.phase === 'teamsetup' ? 'Team setup' : 'Round ' + S.round + '/' + S.totalRounds}${S.phase === 'question' || S.phase === 'answering' || S.phase === 'reveal' ? ' · Q' + (S.qIdx + 1) + '/' + S.perRound : ''}</span>
+    <span><button class="mini" data-act="mute" title="Sound effects">${muted ? '🔇' : '🔊'}</button><button class="mini" data-act="leave" title="Leave">✖</button></span></div>
   ${boardView()}
-  <div class="grid"><section class="card stage">${stage()}</section><aside class="card">${scoreboard()}</aside></div>`;
+  <div class="grid ${S.phase === 'teamsetup' ? 'one' : ''}"><section class="card stage">${stage()}</section>${S.phase === 'teamsetup' ? '' : `<aside class="card">${scoreboard()}</aside>`}</div>`;
 }
 function stage() {
   switch (S.phase) {
     case 'intro': return introView();
     case 'question': case 'answering': case 'reveal': return questionView();
     case 'elimination': return elimView();
+    case 'teamsetup': return teamSetupView();
     case 'final': return finalView();
   }
   return '';
@@ -280,7 +330,7 @@ function questionView() {
 function scoreboard() {
   const ps = S.players.slice();
   const row = (p, i) => `<div class="row ${p.id === S.you ? 'me' : ''} ${p.id === S.buzzer ? 'hot' : ''} ${p.connected ? '' : 'dc'}"><span>${i != null ? `<span class="rank">${i + 1}</span>` : ''}${p.id === S.buzzer ? '🔔 ' : ''}${esc(p.name)}${p.id === S.you ? ' (you)' : ''}${p.locked ? ' 🔒' : ''}</span><span class="sc">${p.score}</span></div>`;
-  if (S.mode === 'teams') {
+  if (S.mode === 'teams' && S.players.some(p => p.team)) {
     const teams = ['A', 'B'].map(t => ({ t, score: teamScore(t), members: ps.filter(p => p.team === t).sort((a, b) => b.score - a.score) })).sort((a, b) => b.score - a.score);
     const out = ps.filter(p => !p.alive);
     return `<div class="sb">${teams.map(x => `<div class="team t${x.t}"><div class="th"><span class="tn">${esc(tname(x.t))}</span><span class="tt">${x.score}</span></div>${x.members.map(p => row(p)).join('')}</div>`).join('')}
@@ -290,9 +340,37 @@ function scoreboard() {
   return `<div class="sb"><div class="sbh">Leaderboard</div>${ps.map((p, i) => row(p, i)).join('')}</div>`;
 }
 function elimView() {
-  const e = S.eliminated, rost = t => `<div class="team t${t}"><div class="th"><span class="tn">${esc(tname(t))}</span></div>${S.players.filter(p => p.team === t).map(p => `<div class="row"><span>${esc(p.name)}</span><span class="sc">${p.score}</span></div>`).join('')}</div>`;
+  const e = S.eliminated;
   return `<div class="elim"><div class="skull">☠️</div><div class="nm">${esc(e.name)} is eliminated!</div><div class="note">Finished round 1 with ${e.score} points. They can keep watching.</div>
-    <div class="sbh" style="text-align:center">The rest split into two teams</div><div class="rosters">${rost('A')}${rost('B')}</div></div>`;
+    <div class="note">Up next: the remaining players form two teams.</div></div>`;
+}
+function teamSetupView() {
+  const alive = S.players.filter(p => p.alive), half = alive.length / 2, pickMode = S.teamMode === 'pick';
+  const host = S.you === S.hostId, m = me();
+  const mem = t => alive.filter(p => p.team === t), pool = alive.filter(p => !p.team);
+  const bal = alive.length >= 2 && mem('A').length === half && mem('B').length === half;
+  const card = t => {
+    const list = mem(t), mine = !!m && m.team === t, full = list.length >= half;
+    const nameBox = mine
+      ? `<input class="tname" id="tn-${t}" data-team="${t}" value="${esc(S.teamNames[t])}" maxlength="16" autocomplete="off" aria-label="Team name">`
+      : `<div class="tn" style="font-size:17px">${esc(S.teamNames[t])}</div>`;
+    let btn = '';
+    if (pickMode && m && m.alive) btn = mine
+      ? `<button class="jbtn" data-act="pickteam" data-team="">Leave team</button>`
+      : `<button class="jbtn" data-act="pickteam" data-team="${t}" ${full ? 'disabled' : ''}>${full ? 'Team full' : 'Join this team'}</button>`;
+    const rows = list.map(p => `<div class="row ${p.id === S.you ? 'me' : ''} ${p.connected ? '' : 'dc'}"><span>${esc(p.name)}${p.id === S.you ? ' (you)' : ''}</span></div>`).join('') || '<div class="row"><span style="color:var(--mut)">No one yet</span></div>';
+    return `<div class="team t${t}"><div class="th">${nameBox}<span class="tt" style="font-size:22px;margin-left:8px">${list.length}/${half}</span></div>${rows}${btn}</div>`;
+  };
+  const e = S.eliminated;
+  const head = e ? `<div class="note">☠️ <b>${esc(e.name)}</b> was eliminated. The remaining <b>${alive.length}</b> players form two teams.</div>` : '';
+  const how = pickMode ? 'Tap <b>Join this team</b> to pick your teammates. Both teams must end up the same size.' : 'Teams were randomized.';
+  const poolHtml = pickMode ? (pool.length ? `<div class="sbh" style="text-align:center">Not on a team yet</div><div class="pool">${pool.map(p => `<span class="chip ${p.id === S.you ? 'me' : ''}">${esc(p.name)}</span>`).join('')}</div>` : '<div class="sbh" style="text-align:center">Everyone is on a team ✅</div>') : '';
+  const controls = host
+    ? `<div class="stack"><button class="btn ghost" data-act="shuffle" style="color:var(--txt)">🔀 Randomize teams</button><button class="btn" data-act="begin" ${bal ? '' : 'disabled'}>${bal ? 'Start the game' : 'Teams must be equal'}</button></div>`
+    : '<div class="note">Waiting for the host to start…</div>';
+  return `<div class="tsetup">${head}<div class="note">${how} If you're on a team, <b>tap its name to rename it</b>.</div>
+    <div class="tscols">${card('A')}${card('B')}</div>${poolHtml}${controls}
+    <div class="hint" style="text-align:center">Auto-starts in <b id="tcount"></b>${pickMode ? ' (anyone still unpicked gets placed automatically)' : ''}</div></div>`;
 }
 function finalView() {
   const ps = S.players.slice().sort((a, b) => b.score - a.score);
@@ -316,11 +394,12 @@ function render() {
   else if (S.phase === 'lobby') html = lobbyView();
   else html = gameView();
   app.innerHTML = html;
-  for (const id in saved) { const el = document.getElementById(id); if (el) { if (saved[id].v) el.value = saved[id].v; if (saved[id].f) el.focus(); } }
+  for (const id in saved) { const el = document.getElementById(id); if (el) { if (saved[id].v && (saved[id].f || !id.startsWith('tn-'))) el.value = saved[id].v; if (saved[id].f) el.focus(); } }
   const a = document.getElementById('ans'); if (a) a.focus();
   tick();
 }
 function tick() {
+  if (S && S.phase === 'teamsetup') { const c = document.getElementById('tcount'); if (c) c.textContent = Math.max(0, Math.ceil((S.setupDeadline - srvNow()) / 1000)) + 's'; return; }
   if (!S || !S.q) return;
   const bar = document.getElementById('tbar'); if (!bar) return;
   const f = fracNow(), num = document.getElementById('tnum'), pts = document.getElementById('pts');
@@ -350,6 +429,10 @@ app.addEventListener('click', e => {
   } else if (act === 'start') send({ t: 'start' });
   else if (act === 'buzz') { send({ t: 'buzz' }); if (navigator.vibrate) navigator.vibrate(40); }
   else if (act === 'again') send({ t: 'again' });
+  else if (act === 'tmode') send({ t: 'setting', teamMode: b.dataset.mode });
+  else if (act === 'pickteam') send({ t: 'pickteam', team: b.dataset.team || null });
+  else if (act === 'shuffle') send({ t: 'shuffle' });
+  else if (act === 'begin') send({ t: 'begin' });
   else if (act === 'leave') { if (!S || S.phase === 'lobby' || confirm('Leave the game?')) send({ t: 'leave' }); }
   else if (act === 'mute') { muted = !muted; render(); }
   else if (act === 'copy') {
@@ -367,6 +450,8 @@ app.addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target.id === 'name') { const c = document.getElementById('code'); document.querySelector(`[data-act="${c && c.value.trim().length === 4 ? 'join' : 'create'}"]`).click(); }
   if (e.key === 'Enter' && e.target.id === 'code') document.querySelector('[data-act="join"]').click();
 });
+app.addEventListener('change', e => { const t = e.target; if (t.classList && t.classList.contains('tname')) send({ t: 'teamname', team: t.dataset.team, name: t.value }); });
+app.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.classList && e.target.classList.contains('tname')) e.target.blur(); });
 app.addEventListener('input', e => { if (e.target.id === 'code') e.target.value = e.target.value.replace(/[^a-zA-Z]/g, '').toUpperCase(); });
 document.addEventListener('keydown', e => {
   if (e.code === 'Space' && S && S.phase === 'question' && !/INPUT|TEXTAREA/.test((document.activeElement || {}).tagName || '')) {

@@ -13,7 +13,7 @@ const T = ms => Math.round(ms / SPEED);
 const CFG = {
   rounds: 10, perRound: 3,
   qTime: T(20000), ansTime: T(10000), revealTime: T(4200), introTime: T(4200),
-  elimTime: T(9000), minTime: T(6000),
+  elimTime: T(9000), setupTime: T(60000), minTime: T(6000),
   penalty: 25, base: 100, drop: 40, maxPlayers: 12,
 };
 const TEAM_NAMES = [['Blaze', 'Frost'], ['Thunder', 'Tide'], ['Lions', 'Eagles'], ['Comets', 'Vipers']];
@@ -58,7 +58,7 @@ function isCorrect(input, answers) {
 function createRoom() {
   const code = newCode();
   const room = {
-    code, players: new Map(), hostId: null, phase: 'lobby', mode: null,
+    code, players: new Map(), hostId: null, phase: 'lobby', mode: null, teamMode: 'random',
     round: 0, qIdx: 0, rounds: [], teamNames: { A: 'Blaze', B: 'Frost' },
     timer: null, deadline: 0, locked: new Set(), buzzer: null, buzzPts: 0,
     lastWrong: null, winner: null, eliminated: null,
@@ -104,7 +104,7 @@ function view(room, pid) {
   const s = {
     t: 'state', now: Date.now(), you: pid, code: room.code, hostId: room.hostId, phase: room.phase,
     mode: room.mode, round: room.round, totalRounds: CFG.rounds, qIdx: room.qIdx, perRound: CFG.perRound,
-    players, teamNames: room.teamNames,
+    players, teamNames: room.teamNames, teamMode: room.teamMode,
     board: room.rounds.map(r => ({ name: r.cat.name, icon: r.cat.icon })),
     limits: { q: CFG.qTime, a: CFG.ansTime, base: CFG.base, drop: CFG.drop, penalty: CFG.penalty },
   };
@@ -120,7 +120,8 @@ function view(room, pid) {
     if (room.phase === 'answering') s.ansDeadline = room.deadline;
     if (room.phase === 'reveal') { s.answer = q.a[0]; s.winner = room.winner; }
   }
-  if (room.phase === 'elimination') s.eliminated = room.eliminated;
+  if ((room.phase === 'elimination' || room.phase === 'teamsetup') && room.eliminated) s.eliminated = room.eliminated;
+  if (room.phase === 'teamsetup') s.setupDeadline = room.deadline;
   return s;
 }
 function broadcast(room) {
@@ -132,14 +133,13 @@ function startGame(room) {
   const ps = shuffle([...room.players.values()]);
   for (const p of ps) { p.score = 0; p.correct = 0; p.alive = true; p.team = null; }
   room.teamNames = (() => { const [a, b] = TEAM_NAMES[rnd(TEAM_NAMES.length)]; return { A: a, B: b }; })();
-  if (ps.length % 2 === 0) { room.mode = 'teams'; ps.forEach((p, i) => { p.team = i % 2 ? 'B' : 'A'; }); }
-  else room.mode = 'ffa';
+  room.mode = ps.length % 2 === 0 ? 'teams' : 'ffa';
   room.rounds = shuffle(CATEGORIES).slice(0, CFG.rounds).map(cat => ({
     cat: { name: cat.name, icon: cat.icon },
     qs: shuffle(cat.qs).slice(0, CFG.perRound),
   }));
   room.round = 0; room.eliminated = null;
-  nextRound(room);
+  if (room.mode === 'teams') beginTeamSetup(room); else nextRound(room);
 }
 function nextRound(room) {
   room.round++; room.qIdx = 0; room.phase = 'intro';
@@ -180,12 +180,43 @@ function eliminate(room) {
   const out = alive[0];
   out.alive = false;
   room.eliminated = { id: out.id, name: out.name, score: out.score };
-  const rest = shuffle(alive.slice(1));
-  const half = rest.length / 2;
-  rest.forEach((p, i) => { p.team = i < half ? 'A' : 'B'; });
+  for (const q of room.players.values()) q.team = null;
   room.mode = 'teams'; room.phase = 'elimination'; room.running = false;
-  setTimer(room, CFG.elimTime, () => (room.round >= CFG.rounds ? finish(room) : nextRound(room)));
+  setTimer(room, CFG.elimTime, () => beginTeamSetup(room));
   broadcast(room);
+}
+/* ---------- team setup (random or pick, plus team names) ---------- */
+const aliveList = room => [...room.players.values()].filter(p => p.alive);
+function randomAssign(room) {
+  const alive = shuffle(aliveList(room)), half = alive.length / 2;
+  alive.forEach((p, i) => { p.team = i < half ? 'A' : 'B'; });
+}
+function autoBalance(room) {
+  const alive = aliveList(room), half = Math.floor(alive.length / 2);
+  const A = alive.filter(p => p.team === 'A'), B = alive.filter(p => p.team === 'B');
+  for (const p of shuffle(alive.filter(x => x.team !== 'A' && x.team !== 'B'))) {
+    if (A.length <= B.length) { p.team = 'A'; A.push(p); } else { p.team = 'B'; B.push(p); }
+  }
+  while (A.length > half) { const p = A.splice(rnd(A.length), 1)[0]; p.team = 'B'; B.push(p); }
+  while (B.length > half) { const p = B.splice(rnd(B.length), 1)[0]; p.team = 'A'; A.push(p); }
+}
+function teamsBalanced(room) {
+  const alive = aliveList(room);
+  const a = alive.filter(p => p.team === 'A').length, b = alive.filter(p => p.team === 'B').length;
+  return alive.length >= 2 && a === b && a + b === alive.length;
+}
+function beginTeamSetup(room) {
+  room.mode = 'teams'; room.phase = 'teamsetup'; room.running = false;
+  if (room.teamMode === 'pick') for (const p of room.players.values()) p.team = null;
+  else randomAssign(room);
+  setTimer(room, CFG.setupTime, () => finishTeamSetup(room));
+  broadcast(room);
+}
+function finishTeamSetup(room) {
+  if (room.phase !== 'teamsetup') return;
+  autoBalance(room);
+  if (room.round >= CFG.rounds) return finish(room);
+  nextRound(room);
 }
 function finish(room) { clearTimeout(room.timer); room.phase = 'final'; room.running = false; broadcast(room); }
 
@@ -259,6 +290,34 @@ function handle(ws, m) {
       for (const q of [...room.players.values()]) if (!isConn(q)) room.players.delete(q.id);
       if (room.players.size < 2) return send(ws, { t: 'error', m: 'Need at least 2 players to start.' });
       return startGame(room);
+    case 'setting':
+      if (room.hostId !== p.id || room.phase !== 'lobby') return;
+      if (m.teamMode === 'random' || m.teamMode === 'pick') { room.teamMode = m.teamMode; broadcast(room); }
+      return;
+    case 'pickteam': {
+      if (room.phase !== 'teamsetup' || room.teamMode !== 'pick' || !p.alive) return;
+      const team = m.team === 'A' || m.team === 'B' ? m.team : null;
+      if (team) {
+        const alive = aliveList(room), half = alive.length / 2;
+        if (alive.filter(x => x.team === team && x.id !== p.id).length >= half) return send(ws, { t: 'error', m: 'That team is already full.' });
+      }
+      p.team = team; return broadcast(room);
+    }
+    case 'teamname': {
+      if (room.phase !== 'teamsetup' || (m.team !== 'A' && m.team !== 'B') || p.team !== m.team) return;
+      const name = String(m.name || '').replace(/[<>&"']/g, '').replace(/\s+/g, ' ').trim().slice(0, 16);
+      if (!name) return send(ws, { t: 'error', m: "Team name can't be empty." });
+      const other = room.teamNames[m.team === 'A' ? 'B' : 'A'];
+      if (name.toLowerCase() === String(other).toLowerCase()) return send(ws, { t: 'error', m: 'The other team already has that name.' });
+      room.teamNames[m.team] = name; return broadcast(room);
+    }
+    case 'shuffle':
+      if (room.hostId === p.id && room.phase === 'teamsetup') { randomAssign(room); broadcast(room); }
+      return;
+    case 'begin':
+      if (room.hostId !== p.id || room.phase !== 'teamsetup') return;
+      if (!teamsBalanced(room)) return send(ws, { t: 'error', m: 'Both teams need the same number of players.' });
+      return finishTeamSetup(room);
     case 'buzz': return buzz(room, p);
     case 'answer': return judge(room, p, String(m.text || '').slice(0, 80));
     case 'again': if (room.hostId === p.id && room.phase === 'final') resetToLobby(room); return;
@@ -294,17 +353,35 @@ function onClose(ws) {
 }
 
 /* ---------- http + ws ---------- */
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.gif': 'image/gif', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.wav': 'audio/wav' };
+const PUBLIC = path.join(__dirname, 'public');
 const server = http.createServer((req, res) => {
-  const url = (req.url || '/').split('?')[0];
+  let url = (req.url || '/').split('?')[0];
+  try { url = decodeURIComponent(url); } catch (e) { res.writeHead(400); return res.end(); }
   if (url === '/health') { res.writeHead(200); return res.end('ok'); }
   const rel = url === '/' ? 'index.html' : url.replace(/^\/+/, '');
-  const file = path.normalize(path.join(__dirname, 'public', rel));
-  if (!file.startsWith(path.join(__dirname, 'public'))) { res.writeHead(403); return res.end(); }
-  fs.readFile(file, (err, data) => {
-    if (err) { res.writeHead(404); return res.end('Not found'); }
-    const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.gif': 'image/gif' };
-    res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
-    res.end(data);
+  const file = path.normalize(path.join(PUBLIC, rel));
+  if (!file.startsWith(PUBLIC + path.sep)) { res.writeHead(403); return res.end(); }
+  fs.stat(file, (err, st) => {
+    if (err || !st.isFile()) { res.writeHead(404); return res.end('Not found'); }
+    const type = MIME[path.extname(file).toLowerCase()] || 'application/octet-stream';
+    const isMedia = type.startsWith('audio/');
+    const headers = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': isMedia ? 'public, max-age=86400' : 'no-cache' };
+    // Range support (required by Safari/iOS for audio playback and seeking)
+    const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+    if (m && (m[1] || m[2])) {
+      let start = m[1] ? parseInt(m[1], 10) : st.size - parseInt(m[2], 10);
+      let end = m[1] && m[2] ? parseInt(m[2], 10) : st.size - 1;
+      if (start < 0) start = 0;
+      if (end >= st.size) end = st.size - 1;
+      if (start > end || start >= st.size) { res.writeHead(416, { 'Content-Range': `bytes */${st.size}` }); return res.end(); }
+      res.writeHead(206, { ...headers, 'Content-Range': `bytes ${start}-${end}/${st.size}`, 'Content-Length': end - start + 1 });
+      if (req.method === 'HEAD') return res.end();
+      return fs.createReadStream(file, { start, end }).on('error', () => res.destroy()).pipe(res);
+    }
+    res.writeHead(200, { ...headers, 'Content-Length': st.size });
+    if (req.method === 'HEAD') return res.end();
+    fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
   });
 });
 const wss = new WebSocketServer({ server, maxPayload: 4096 });
